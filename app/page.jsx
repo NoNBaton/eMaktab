@@ -32,8 +32,19 @@ import {
   HelpCircle,
   ShieldCheck,
   Star,
+  X,
+  Copy,
+  SunMoon,
+  DoorOpen,
+  FileLock,
+  MessageCircleQuestion,
+  MessagesSquare,
+  ChartNoAxesColumn,
+  Clock,
 } from "lucide-react";
 import DayArt from "./DayArt";
+import { makeQR } from "./qr";
+import { tx, setLang } from "./i18n";
 
 const AVATAR =
   "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80";
@@ -335,7 +346,8 @@ const dayInfo = (d) => {
   if (d.getDay() === 0) return { holiday: false, title: "Отдых" };
   return null;
 };
-const fmtDate = (d) => `${WD[d.getDay()]}, ${d.getDate()} ${MON[d.getMonth()]}`;
+const fmtDate = (d) =>
+  `${tx(WD[d.getDay()])}, ${d.getDate()} ${tx(MON[d.getMonth()])}`;
 
 const BLUE = "#1a7bff";
 const font =
@@ -533,6 +545,18 @@ const Scene = ({ style }) => {
   );
 };
 
+const PRIVACY_URL =
+  "https://help.emaktab.uz/hc/uz/articles/14222341984412-Foydalanuvchi-shartnomasi";
+
+const DEFAULT_SETTINGS = {
+  notify: true,
+  hwRemind: true,
+  lang: "Русский",
+  light: false,
+  theme: "dark",
+  showRating: true,
+};
+
 export default function App() {
   const [splash, setSplash] = useState("in"); // in -> out -> gone
   const [st, setSt] = useState(0); // 0 скелетон, 1 рейтинг, 2 оценки, 3 расписание, 4 баннер
@@ -565,12 +589,17 @@ export default function App() {
   const carRef = useRef(null);
   const [quarter, setQuarter] = useState(1);
   const [finals, setFinals] = useState(false);
-  const [settings, setSettings] = useState({
-    notify: true,
-    hwRemind: true,
-    lang: "Русский",
-    light: false,
-  });
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  setLang(settings.lang);
+  useEffect(() => {
+    document.documentElement.lang =
+      { Русский: "ru", "O'zbekcha": "uz", English: "en" }[settings.lang] ||
+      "ru";
+  }, [settings.lang]);
+  const [sheet, setSheet] = useState(null); // qr | linked | privacy | restore | pro | qrlogin
+  const [toast, setToast] = useState("");
+  const [qrInput, setQrInput] = useState("");
+  const [qrErr, setQrErr] = useState("");
   const [ratingStep, setRatingStep] = useState(0);
   const [rankAnim, setRankAnim] = useState(false);
   const chatEnd = useRef(null);
@@ -585,6 +614,58 @@ export default function App() {
     fullName: "",
     className: "",
   });
+
+  const [sysLight, setSysLight] = useState(false);
+  useEffect(() => {
+    try {
+      const mq = window.matchMedia("(prefers-color-scheme: light)");
+      setSysLight(mq.matches);
+      const f = (e) => setSysLight(e.matches);
+      mq.addEventListener("change", f);
+      return () => mq.removeEventListener("change", f);
+    } catch (e) {}
+  }, []);
+  const themeMode = settings.theme || (settings.light ? "light" : "dark");
+  const lightMode =
+    themeMode === "light" || (themeMode === "system" && sysLight);
+  const [qrSec, setQrSec] = useState(60);
+  const [qrToken, setQrToken] = useState("");
+  const [diag, setDiag] = useState({ a: "ok", b: "ok", c: "ok" });
+  const [closing, setClosing] = useState(false);
+  const closeSheet = () => {
+    if (closing) return;
+    setClosing(true);
+    setTimeout(() => {
+      setSheet(null);
+      setClosing(false);
+    }, 230);
+  };
+
+  // QR для входа: код живёт 60 секунд, потом обновляется
+  useEffect(() => {
+    if (sheet !== "qr" || !user) return;
+    let sec = 60;
+    const gen = () => {
+      try {
+        const a = new Uint8Array(12);
+        crypto.getRandomValues(a);
+        const t = Array.from(a, (b) => b.toString(16).padStart(2, "0")).join(
+          "",
+        );
+        localStorage.setItem(`emaktab_${user}_qrtoken`, t);
+        setQrToken(t);
+      } catch (e) {}
+      sec = 60;
+      setQrSec(60);
+    };
+    gen();
+    const iv = setInterval(() => {
+      sec -= 1;
+      if (sec <= 0) gen();
+      else setQrSec(sec);
+    }, 1000);
+    return () => clearInterval(iv);
+  }, [sheet, user]);
 
   // заставка: 0–1,65 с показ -> 1,65 с логотип увеличивается и тает -> 2,4 с убираем слой
   useEffect(() => {
@@ -713,7 +794,7 @@ export default function App() {
   }, [tab]);
 
   const handleSave = () => {
-    alert("Изменения успешно сохранены!");
+    alert(tx("Изменения успешно сохранены!"));
     setTab("profile");
   };
 
@@ -729,19 +810,19 @@ export default function App() {
     const login = form.login.trim().toLowerCase();
     const pass = form.pass;
     setAuthErr("");
-    if (!login || !pass) return setAuthErr("Введите логин и пароль");
+    if (!login || !pass) return setAuthErr(tx("Введите логин и пароль"));
     if (!/^[a-z0-9_.-]{3,}$/.test(login))
-      return setAuthErr("Логин: минимум 3 символа, латиница, цифры, _ . -");
+      return setAuthErr(tx("Логин: минимум 3 символа, латиница, цифры, _ . -"));
     let users = {};
     try {
       users = JSON.parse(localStorage.getItem("emaktab_users") || "{}");
     } catch (e) {}
     if (authMode === "login") {
       if (!users[login] || users[login] !== hashPass(pass))
-        return setAuthErr("Неверный логин или пароль");
+        return setAuthErr(tx("Неверный логин или пароль"));
     } else {
-      if (pass.length < 4) return setAuthErr("Пароль: минимум 4 символа");
-      if (users[login]) return setAuthErr("Такой логин уже занят");
+      if (pass.length < 4) return setAuthErr(tx("Пароль: минимум 4 символа"));
+      if (users[login]) return setAuthErr(tx("Такой логин уже занят"));
       const full = form.fullName.trim() || login;
       users[login] = hashPass(pass);
       try {
@@ -767,7 +848,9 @@ export default function App() {
   };
 
   const logout = () => {
-    if (!window.confirm("Выйти из аккаунта? Данные сохранены, войдите снова."))
+    if (
+      !window.confirm(tx("Выйти из аккаунта? Данные сохранены, войдите снова."))
+    )
       return;
     try {
       localStorage.removeItem("emaktab_session");
@@ -781,12 +864,7 @@ export default function App() {
     setWeek(DEFAULT_WEEK);
     setHwDone({});
     setChats(DEFAULT_CHATS);
-    setSettings({
-      notify: true,
-      hwRemind: true,
-      lang: "Русский",
-      light: false,
-    });
+    setSettings(DEFAULT_SETTINGS);
   };
 
   const pickPhoto = (e) => {
@@ -943,10 +1021,1138 @@ export default function App() {
               : "spText .7s .3s ease both",
           }}
         >
-          Готовим ваше расписание 📚
+          {tx("Готовим ваше расписание 📚")}
         </div>
       </div>
     );
+
+  /* ---------- окна, QR, подписка, аккаунты ---------- */
+  const showToast = (m) => {
+    setToast(m);
+    setTimeout(() => setToast(""), 2400);
+  };
+
+  const readUsers = () => {
+    try {
+      return JSON.parse(localStorage.getItem("emaktab_users") || "{}");
+    } catch (e) {
+      return {};
+    }
+  };
+
+  const qrPayload =
+    user && sheet === "qr" && qrToken ? `emaktab:login:${user}:${qrToken}` : "";
+
+  const [nowMs, setNowMs] = useState(0); // время берём только на клиенте, не при рендере
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, []);
+  const proActive = nowMs > 0 && (settings.proUntil || 0) > nowMs;
+  const fmtPro = (ms) =>
+    new Date(ms).toLocaleDateString("ru-RU", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    });
+
+  const activatePro = () => {
+    if (proActive) {
+      setSheet(null);
+      return showToast(tx("ПРО уже активна до ") + fmtPro(settings.proUntil));
+    }
+    const now = Date.now();
+    const until = now + 7 * 24 * 3600 * 1000;
+    setNowMs(now);
+    setSettings((s) => ({ ...s, proUntil: until }));
+    setSheet(null);
+    showToast(tx("ПРО-подписка на 7 дней активирована 🎉"));
+  };
+
+  const finishLogin = (login) => {
+    try {
+      localStorage.setItem("emaktab_session", login);
+    } catch (e) {}
+    setLoadedFor(null);
+    setOpenChat(null);
+    setProfile({ name: "", fullName: "", className: "", avatar: "" });
+    setGrades(DEFAULT_GRADES);
+    setWeek(DEFAULT_WEEK);
+    setHwDone({});
+    setChats(DEFAULT_CHATS);
+    setSettings(DEFAULT_SETTINGS);
+    setTab("home");
+    setUser(login);
+  };
+
+  const switchAccount = (login) => {
+    if (login === user) return;
+    finishLogin(login);
+    setSheet(null);
+  };
+
+  const addAccount = () => {
+    try {
+      localStorage.removeItem("emaktab_session");
+    } catch (e) {}
+    setLoadedFor(null);
+    setUser(null);
+    setSheet(null);
+    setTab("home");
+    setOpenChat(null);
+  };
+
+  const qrLogin = () => {
+    const m = qrInput
+      .trim()
+      .match(/^emaktab:login:([a-z0-9_.-]+):([0-9a-f]{24})$/);
+    if (!m)
+      return setQrErr(
+        tx("Неверный код. Скопируйте его с экрана «QR-код для входа»."),
+      );
+    const [, login, token] = m;
+    let ok = false;
+    try {
+      ok =
+        !!readUsers()[login] &&
+        localStorage.getItem(`emaktab_${login}_qrtoken`) === token;
+    } catch (e) {}
+    if (!ok) return setQrErr(tx("Код не подошёл или устарел."));
+    setQrErr("");
+    setQrInput("");
+    setSheet(null);
+    finishLogin(login);
+  };
+
+  const PRIVACY = [
+    [
+      tx("Где хранятся данные"),
+      tx(
+        "Оценки, расписание, сообщения, настройки и фото профиля хранятся только в памяти браузера на этом устройстве (localStorage). Они не отправляются на сервер.",
+      ),
+    ],
+    [
+      tx("Пароль"),
+      tx(
+        "Пароль сохраняется на устройстве в закодированном виде. Если вы забыли его, восстановить нельзя: создайте новый аккаунт.",
+      ),
+    ],
+    [
+      tx("QR-код для входа"),
+      tx(
+        "Код содержит ваш логин и случайный ключ. Не показывайте его посторонним: с ним можно войти в ваш аккаунт на этом устройстве.",
+      ),
+    ],
+    [
+      tx("Удаление данных"),
+      tx(
+        "Очистка данных сайта в настройках браузера полностью удаляет все аккаунты и записи.",
+      ),
+    ],
+  ];
+
+  const sheetTitle = {
+    qr: tx("QR-код для входа"),
+    qrlogin: tx("Вход по QR-коду"),
+    linked: tx("Связанные аккаунты"),
+    privacy: tx("Политика конфиденциальности"),
+    restore: tx("Восстановить подписку"),
+    pro: tx("ПРО-подписка"),
+    lang: tx("Язык"),
+    notify: tx("Уведомления"),
+    settings: tx("Настройки и темная тема"),
+  }[sheet];
+
+  const renderSwitch = (on, onClick) => (
+    <button
+      onClick={onClick}
+      role="switch"
+      aria-checked={on}
+      style={{
+        width: 50,
+        height: 30,
+        borderRadius: 15,
+        border: "none",
+        padding: 0,
+        background: on ? BLUE : "var(--s5)",
+        cursor: "pointer",
+        position: "relative",
+        transition: "background .25s ease",
+        flexShrink: 0,
+      }}
+    >
+      <span
+        style={{
+          position: "absolute",
+          top: 3,
+          left: on ? 23 : 3,
+          width: 24,
+          height: 24,
+          borderRadius: "50%",
+          background: "#fff",
+          transition: "left .25s cubic-bezier(.4,0,.2,1)",
+          boxShadow: "0 1px 3px rgba(0,0,0,.3)",
+        }}
+      />
+    </button>
+  );
+  const sheetRow = {
+    display: "flex",
+    alignItems: "center",
+    gap: 12,
+    padding: "14px 16px",
+    marginBottom: 8,
+    borderRadius: 16,
+    background: "var(--s3)",
+    fontSize: 16.5,
+  };
+
+  const pg = lightMode
+    ? {
+        bg: "#f2f4f8",
+        head: "#ffffff",
+        card: "#ffffff",
+        fg: "#151821",
+        mut: "#6b7385",
+        label: "#5d6b80",
+        line: "#e6e9f0",
+        tile: "#e9edf5",
+        ring: "#9aa5bd",
+        back: "#eef1f7",
+        backLine: "#d5dae6",
+      }
+    : {
+        bg: "#161616",
+        head: "#212429",
+        card: "#212429",
+        fg: "#ffffff",
+        mut: "#9aa0b4",
+        label: "#b8c4cc",
+        line: "#32353b",
+        tile: "#0e0f11",
+        ring: "#5a5d66",
+        back: "#17181a",
+        backLine: "#2d3035",
+      };
+  const isPage =
+    sheet === "settings" || sheet === "notify" || sheet === "linked";
+  const pageCard = {
+    background: pg.card,
+    borderRadius: 20,
+    overflow: "hidden",
+  };
+  const pageLabel = {
+    fontSize: 16,
+    fontWeight: 500,
+    color: pg.label,
+    margin: "20px 8px 8px",
+  };
+  const nfRows = [
+    ["grades", "Новые оценки"],
+    ["ann", "Новые объявления"],
+    ["gate", "Входы/выходы Маячка"],
+    ["comments", "Комментарии учителей"],
+    ["msgs", "Новые сообщения"],
+    ["news", "Новости сообществ"],
+  ];
+  const runDiag = () => {
+    try {
+      if (
+        typeof Notification !== "undefined" &&
+        Notification.permission === "default"
+      )
+        Notification.requestPermission();
+    } catch (e) {}
+    setDiag({ a: "load", b: "load", c: "load" });
+    setTimeout(() => setDiag((d) => ({ ...d, a: "ok" })), 500);
+    setTimeout(() => setDiag((d) => ({ ...d, b: "ok" })), 1000);
+    setTimeout(() => {
+      setDiag((d) => ({ ...d, c: "ok" }));
+      try {
+        if (
+          typeof Notification !== "undefined" &&
+          Notification.permission === "granted"
+        )
+          new Notification("emaktab", { body: tx("Тестовое уведомление") });
+      } catch (e) {}
+    }, 1500);
+  };
+  const diagIcon = (s) =>
+    s === "load" ? (
+      <Loader
+        size={24}
+        color={pg.mut}
+        style={{ animation: "spin 1.2s linear infinite" }}
+      />
+    ) : (
+      <span
+        style={{
+          width: 26,
+          height: 26,
+          borderRadius: "50%",
+          background: "#6abf2a",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Check size={16} color="#fff" strokeWidth={3} />
+      </span>
+    );
+  const linkAvatar = (size) =>
+    profile.avatar && profile.avatar !== AVATAR ? (
+      <img
+        src={profile.avatar}
+        alt=""
+        style={{
+          width: size,
+          height: size,
+          minWidth: size,
+          borderRadius: "50%",
+          objectFit: "cover",
+        }}
+      />
+    ) : (
+      <div
+        style={{
+          width: size,
+          height: size,
+          minWidth: size,
+          borderRadius: "50%",
+          background: "linear-gradient(135deg,#5b8cff,#8b5cf6)",
+          color: "#fff",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          fontWeight: 800,
+          fontSize: size * 0.46,
+        }}
+      >
+        {(
+          (profile.name || profile.fullName || user || "?").trim()[0] || "?"
+        ).toUpperCase()}
+      </div>
+    );
+  const copyQr = () => {
+    try {
+      navigator.clipboard.writeText(qrPayload);
+      showToast(tx("Код скопирован"));
+    } catch (e) {
+      showToast(tx("Не удалось скопировать"));
+    }
+  };
+
+  const qrPage = (() => {
+    let m = null;
+    try {
+      m = qrPayload ? makeQR(qrPayload) : null;
+    } catch (e) {}
+    const n = m ? m.length : 0;
+    const q = 2;
+    let d = "";
+    if (m)
+      m.forEach((row, y) =>
+        row.forEach((b, x) => {
+          if (b) d += `M${x + q} ${y + q}h1v1h-1z`;
+        }),
+      );
+    const stepCard = {
+      background: "#e3efff",
+      borderRadius: 16,
+      padding: "14px 14px",
+      display: "flex",
+      gap: 12,
+      alignItems: "flex-start",
+      color: "#1c2b45",
+      fontSize: 16,
+      lineHeight: 1.35,
+    };
+    const num = (k) => (
+      <span
+        style={{
+          width: 24,
+          height: 24,
+          minWidth: 24,
+          borderRadius: "50%",
+          background: BLUE,
+          color: "#fff",
+          fontSize: 14,
+          fontWeight: 700,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          marginTop: 1,
+        }}
+      >
+        {k}
+      </span>
+    );
+    return (
+      <div
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 100,
+          background: "#fff",
+          color: "#1c2b45",
+          fontFamily: font,
+          overflowY: "auto",
+          animation: closing
+            ? "qrOut .23s ease forwards"
+            : "qrIn .32s cubic-bezier(.22,.9,.3,1) both",
+          display: "flex",
+          justifyContent: "center",
+        }}
+      >
+        <div
+          style={{
+            width: "100%",
+            maxWidth: 430,
+            padding: "calc(env(safe-area-inset-top, 0px) + 18px) 14px 40px",
+            boxSizing: "border-box",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "flex-end",
+              paddingRight: 6,
+            }}
+          >
+            <button
+              onClick={closeSheet}
+              aria-label={tx("Закрыть")}
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: "50%",
+                border: "none",
+                background: "#b9b9b9",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+                padding: 0,
+              }}
+            >
+              <X size={16} color="#fff" strokeWidth={2.5} />
+            </button>
+          </div>
+          <div style={{ width: 180, height: 180, margin: "10px auto 0" }}>
+            {m && (
+              <svg
+                viewBox={`0 0 ${n + q * 2} ${n + q * 2}`}
+                width="100%"
+                height="100%"
+                shapeRendering="crispEdges"
+              >
+                <rect width="100%" height="100%" fill="#fff" />
+                <path d={d} fill="#000" />
+              </svg>
+            )}
+          </div>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 8,
+              marginTop: 8,
+              fontSize: 14,
+            }}
+          >
+            <Clock size={16} color="#8e9bb3" />
+            <span>
+              {tx("Код действует")} {qrSec} {tx("с")}
+            </span>
+          </div>
+          <div
+            style={{
+              textAlign: "center",
+              fontSize: 20,
+              fontWeight: 700,
+              lineHeight: 1.3,
+              margin: "34px auto 18px",
+              maxWidth: 300,
+            }}
+          >
+            {tx("Отсканируйте код и войдите в приложение")}
+          </div>
+          <div style={stepCard}>
+            {num(1)}
+            <div style={{ flex: 1 }}>
+              {tx("В мобильном приложении нажмите «Войти по QR-коду».")}
+              <div
+                style={{
+                  background: "#fff",
+                  borderRadius: 16,
+                  padding: "10px 12px 12px",
+                  margin: "12px auto 0",
+                  width: "72%",
+                  boxSizing: "border-box",
+                }}
+              >
+                <div
+                  style={{
+                    textAlign: "center",
+                    fontSize: 17,
+                    fontWeight: 800,
+                    color: "#1d2a6b",
+                    marginBottom: 6,
+                  }}
+                >
+                  e·maktab
+                </div>
+                <div style={{ fontSize: 7, color: "#8e9bb3" }}>
+                  {tx("Логин")}
+                </div>
+                <div
+                  style={{
+                    fontSize: 9,
+                    borderBottom: "1px solid #c9d2e3",
+                    paddingBottom: 2,
+                  }}
+                >
+                  mybestlogin
+                </div>
+                <div
+                  style={{
+                    fontSize: 8,
+                    color: "#8e9bb3",
+                    borderBottom: "1px solid #c9d2e3",
+                    padding: "6px 0 2px",
+                  }}
+                >
+                  {tx("Пароль")}
+                </div>
+                <div
+                  style={{
+                    background: "#2f86ff",
+                    color: "#fff",
+                    fontSize: 8,
+                    textAlign: "center",
+                    borderRadius: 5,
+                    padding: "5px 0",
+                    margin: "9px 0 6px",
+                  }}
+                >
+                  {tx("Войти")}
+                </div>
+                <div
+                  style={{
+                    fontSize: 7,
+                    color: BLUE,
+                    textAlign: "center",
+                    marginBottom: 6,
+                  }}
+                >
+                  {tx("Забыли логин или пароль?")}
+                </div>
+                <div
+                  style={{
+                    border: "1.5px solid #ef4444",
+                    borderRadius: 5,
+                    padding: "4px 0",
+                    fontSize: 8,
+                    color: BLUE,
+                    textAlign: "center",
+                  }}
+                >
+                  {tx("Войти по QR-коду")}
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style={{ ...stepCard, marginTop: 10 }}>
+            {num(2)}
+            <div style={{ flex: 1 }}>
+              {tx("Наведите камеру на QR-код, дождитесь успешной авторизации.")}
+            </div>
+          </div>
+          <div
+            onClick={copyQr}
+            style={{
+              textAlign: "center",
+              color: BLUE,
+              fontSize: 14,
+              marginTop: 16,
+              cursor: "pointer",
+            }}
+          >
+            {tx("Скопировать код")}
+          </div>
+        </div>
+      </div>
+    );
+  })();
+
+  const pageNode = isPage && (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 100,
+        background: pg.bg,
+        color: pg.fg,
+        fontFamily: font,
+        display: "flex",
+        justifyContent: "center",
+        overflowY: "auto",
+        animation: closing
+          ? "pgOut .23s ease forwards"
+          : "pgIn .32s cubic-bezier(.22,.9,.3,1) both",
+        ...THEMES[lightMode ? "light" : "dark"],
+      }}
+    >
+      <div style={{ width: "100%", maxWidth: 430 }}>
+        <div
+          style={{
+            position: "sticky",
+            top: 0,
+            zIndex: 2,
+            background: pg.head,
+            padding: "calc(env(safe-area-inset-top, 0px) + 12px) 16px 14px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            minHeight: 96,
+            boxSizing: "border-box",
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + 44px)",
+          }}
+        >
+          <button
+            onClick={closeSheet}
+            aria-label={tx("Закрыть")}
+            style={{
+              position: "absolute",
+              left: 16,
+              bottom: 8,
+              width: 38,
+              height: 38,
+              borderRadius: "50%",
+              border: `1px solid ${pg.backLine}`,
+              background: pg.back,
+              color: pg.fg,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+              padding: 0,
+            }}
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <div style={{ fontSize: 18, fontWeight: 600 }}>{sheetTitle}</div>
+        </div>
+
+        <div style={{ padding: "26px 14px 60px" }}>
+          {sheet === "settings" && (
+            <div>
+              <div
+                style={{
+                  ...pageCard,
+                  display: "flex",
+                  alignItems: "center",
+                  padding: "12px 14px",
+                  minHeight: 62,
+                  boxSizing: "border-box",
+                }}
+              >
+                <span style={{ flex: 1, fontSize: 18 }}>
+                  {tx("Показывать рейтинг")}
+                </span>
+                {renderSwitch(settings.showRating !== false, () =>
+                  setSettings((s) => ({
+                    ...s,
+                    showRating: s.showRating === false,
+                  })),
+                )}
+              </div>
+              <div style={pageLabel}>{tx("Тема оформления")}</div>
+              <div
+                style={{ ...pageCard, display: "flex", gap: 8, padding: 12 }}
+              >
+                {[
+                  ["light", "☀️", "Светлая"],
+                  ["dark", "🌙", "Тёмная"],
+                ].map(([id, ico, label]) => (
+                  <div
+                    key={id}
+                    onClick={() =>
+                      setSettings((s) => ({
+                        ...s,
+                        theme: id,
+                        light: id === "light",
+                      }))
+                    }
+                    style={{
+                      width: 74,
+                      minWidth: 74,
+                      height: 87,
+                      borderRadius: 14,
+                      background: pg.tile,
+                      border:
+                        themeMode === id
+                          ? `1.5px solid ${pg.ring}`
+                          : "1.5px solid transparent",
+                      boxSizing: "border-box",
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 6,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span style={{ fontSize: 34, lineHeight: 1 }}>{ico}</span>
+                    <span
+                      style={{ fontSize: 15, fontWeight: 600, color: pg.mut }}
+                    >
+                      {tx(label)}
+                    </span>
+                  </div>
+                ))}
+                <div
+                  onClick={() =>
+                    setSettings((s) => ({
+                      ...s,
+                      theme: "system",
+                      light: false,
+                    }))
+                  }
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: 87,
+                    borderRadius: 14,
+                    border: `1.5px solid ${themeMode === "system" ? pg.ring : "transparent"}`,
+                    background:
+                      themeMode === "system" ? "transparent" : pg.tile,
+                    boxSizing: "border-box",
+                    padding: "0 14px",
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                  }}
+                >
+                  <div style={{ fontSize: 18, fontWeight: 700 }}>
+                    {tx("Системная")}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 14,
+                      color: pg.fg,
+                      marginTop: 8,
+                      lineHeight: 1.3,
+                    }}
+                  >
+                    {tx("Такая же, как на устройстве")}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {sheet === "notify" && (
+            <div>
+              <div style={pageCard}>
+                {nfRows.map(([k, label], i) => (
+                  <div
+                    key={k}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      minHeight: 74,
+                      padding: "0 12px 0 14px",
+                      borderBottom:
+                        i < nfRows.length - 1 ? `1px solid ${pg.line}` : "none",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    <span style={{ flex: 1, fontSize: 18 }}>{tx(label)}</span>
+                    {renderSwitch(settings.nf?.[k] !== false, () =>
+                      setSettings((s) => ({
+                        ...s,
+                        nf: { ...(s.nf || {}), [k]: s.nf?.[k] === false },
+                      })),
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div style={pageLabel}>{tx("Диагностика")}</div>
+              <div style={pageCard}>
+                {[
+                  ["a", "Настройки устройства"],
+                  ["b", "Регистрация устройства"],
+                  ["c", "Тестовое уведомление"],
+                ].map(([k, label], i) => (
+                  <div
+                    key={k}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      minHeight: 74,
+                      padding: "0 14px",
+                      borderBottom: i < 2 ? `1px solid ${pg.line}` : "none",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    <span style={{ flex: 1, fontSize: 18 }}>{tx(label)}</span>
+                    {diagIcon(diag[k])}
+                  </div>
+                ))}
+              </div>
+              <div
+                onClick={runDiag}
+                style={{
+                  ...pageCard,
+                  marginTop: 18,
+                  height: 62,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: BLUE,
+                  fontSize: 18,
+                  cursor: "pointer",
+                }}
+              >
+                {tx("Проверить уведомления")}
+              </div>
+            </div>
+          )}
+
+          {sheet === "linked" && (
+            <div>
+              <div style={{ ...pageLabel, marginTop: 0 }}>
+                {tx("Все аккаунты")}
+              </div>
+              {Object.keys(readUsers()).map((login) => {
+                let full = login;
+                try {
+                  const pr = JSON.parse(
+                    localStorage.getItem(`emaktab_${login}_profile`) || "{}",
+                  );
+                  if (pr.fullName) full = pr.fullName;
+                } catch (e) {}
+                const cur = login === user;
+                return (
+                  <div
+                    key={login}
+                    onClick={() => switchAccount(login)}
+                    style={{
+                      ...pageCard,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 14,
+                      padding: "14px 14px",
+                      marginBottom: 8,
+                      cursor: cur ? "default" : "pointer",
+                    }}
+                  >
+                    {cur ? (
+                      linkAvatar(32)
+                    ) : (
+                      <User size={32} strokeWidth={1.5} color="#9fb0d6" />
+                    )}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 18, fontWeight: 600 }}>
+                        {cur ? profile.fullName || full : full}
+                      </div>
+                      <div
+                        style={{ fontSize: 15, color: pg.label, marginTop: 2 }}
+                      >
+                        {cur ? tx("Основной аккаунт") : `@${login}`}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  const sheetNode = (
+    <>
+      <style>{`
+        @keyframes pgIn { from { opacity: 0; transform: translateX(32px); } to { opacity: 1; transform: none; } }
+        @keyframes pgOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(32px); } }
+        @keyframes qrIn { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: none; } }
+        @keyframes qrOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(28px); } }
+        @keyframes bdIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes bdOut { from { opacity: 1; } to { opacity: 0; } }
+        @keyframes shIn { from { transform: translateY(100%); } to { transform: none; } }
+        @keyframes shOut { from { transform: none; } to { transform: translateY(100%); } }
+      `}</style>
+      {sheet === "qr" && user && qrPage}
+      {pageNode}
+      {sheet && !isPage && sheet !== "qr" && (
+        <div
+          onClick={closeSheet}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100,
+            animation: closing
+              ? "bdOut .23s ease forwards"
+              : "bdIn .25s ease both",
+            background: "rgba(0,0,0,0.55)",
+            display: "flex",
+            alignItems: "flex-end",
+            justifyContent: "center",
+            ...THEMES[lightMode ? "light" : "dark"],
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: 430,
+              maxHeight: "86vh",
+              overflowY: "auto",
+              background: "var(--s2)",
+              color: "var(--fg)",
+              borderRadius: "28px 28px 0 0",
+              padding: "20px 22px 30px",
+              fontFamily: font,
+              animation: closing
+                ? "shOut .23s ease forwards"
+                : "shIn .34s cubic-bezier(.22,.9,.3,1) both",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                marginBottom: 16,
+              }}
+            >
+              <div style={{ flex: 1, fontSize: 21, fontWeight: 800 }}>
+                {sheetTitle}
+              </div>
+              <button
+                onClick={closeSheet}
+                aria-label={tx("Закрыть")}
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 12,
+                  border: "none",
+                  background: "var(--s3)",
+                  color: "var(--fg)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {sheet === "qrlogin" && (
+              <div>
+                <div
+                  style={{
+                    color: "var(--mut)",
+                    fontSize: 14,
+                    lineHeight: 1.4,
+                    marginBottom: 12,
+                  }}
+                >
+                  {tx(
+                    "Вставьте код, скопированный из раздела «QR-код для входа» в профиле.",
+                  )}
+                </div>
+                <textarea
+                  value={qrInput}
+                  onChange={(e) => {
+                    setQrInput(e.target.value);
+                    setQrErr("");
+                  }}
+                  placeholder="emaktab:login:..."
+                  rows={3}
+                  style={{
+                    width: "100%",
+                    background: "var(--s1)",
+                    border: "1.5px solid var(--line)",
+                    borderRadius: 14,
+                    padding: "12px 14px",
+                    fontSize: 15,
+                    color: "var(--fg)",
+                    boxSizing: "border-box",
+                    outline: "none",
+                    fontFamily: font,
+                    resize: "none",
+                  }}
+                />
+                {qrErr && (
+                  <div style={{ color: "#ef4444", fontSize: 14, marginTop: 8 }}>
+                    {qrErr}
+                  </div>
+                )}
+                <button
+                  onClick={qrLogin}
+                  style={{
+                    marginTop: 14,
+                    width: "100%",
+                    height: 52,
+                    borderRadius: 18,
+                    border: "none",
+                    background: BLUE,
+                    color: "#fff",
+                    fontSize: 17,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {tx("Войти")}
+                </button>
+              </div>
+            )}
+
+            {sheet === "lang" && (
+              <div>
+                {["Русский", "O'zbekcha", "English"].map((l) => (
+                  <div
+                    key={l}
+                    onClick={() => {
+                      setSettings((s) => ({ ...s, lang: l }));
+                      closeSheet();
+                    }}
+                    style={{
+                      ...sheetRow,
+                      cursor: "pointer",
+                      border:
+                        settings.lang === l
+                          ? `1.5px solid ${BLUE}`
+                          : "1.5px solid transparent",
+                    }}
+                  >
+                    <span style={{ flex: 1 }}>{l}</span>
+                    {settings.lang === l && <Check size={22} color={BLUE} />}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {sheet === "restore" && (
+              <div style={{ textAlign: "center" }}>
+                <Star
+                  size={46}
+                  strokeWidth={1.5}
+                  color={proActive ? "#f5b301" : "#9fb0d6"}
+                />
+                <div style={{ fontSize: 18, fontWeight: 700, marginTop: 12 }}>
+                  {proActive
+                    ? tx("Подписка активна до ") + fmtPro(settings.proUntil)
+                    : tx("Подписка не найдена")}
+                </div>
+                <div
+                  style={{
+                    color: "var(--mut)",
+                    fontSize: 14,
+                    marginTop: 8,
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {proActive
+                    ? tx("Все функции ПРО доступны на этом аккаунте.")
+                    : tx(
+                        "На этом аккаунте нет активной ПРО-подписки. Вы можете получить пробные 7 дней.",
+                      )}
+                </div>
+                {!proActive && (
+                  <button
+                    onClick={activatePro}
+                    style={{
+                      marginTop: 18,
+                      width: "100%",
+                      height: 52,
+                      borderRadius: 18,
+                      border: "none",
+                      background: BLUE,
+                      color: "#fff",
+                      fontSize: 17,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {tx("Получить ПРО на 7 дней")}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {sheet === "pro" && (
+              <div>
+                {[
+                  tx("Расширенная статистика и рейтинг"),
+                  tx("Редактор оценок и расписания без ограничений"),
+                  tx("Приоритетная поддержка"),
+                ].map((t) => (
+                  <div
+                    key={t}
+                    style={{
+                      display: "flex",
+                      gap: 10,
+                      alignItems: "center",
+                      padding: "8px 0",
+                      fontSize: 16,
+                    }}
+                  >
+                    <Check size={20} color="#5fb800" /> {t}
+                  </div>
+                ))}
+                <button
+                  onClick={activatePro}
+                  style={{
+                    marginTop: 16,
+                    width: "100%",
+                    height: 54,
+                    borderRadius: 20,
+                    border: "none",
+                    background: "linear-gradient(90deg,#1e6bff,#4d9bff)",
+                    color: "#fff",
+                    fontSize: 18,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {proActive
+                    ? tx("ПРО активна до ") + fmtPro(settings.proUntil)
+                    : tx("Активировать на 7 дней")}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {toast && (
+        <div
+          style={{
+            position: "fixed",
+            left: "50%",
+            bottom: 90,
+            transform: "translateX(-50%)",
+            zIndex: 120,
+            background: "rgba(20,24,40,0.95)",
+            color: "#fff",
+            padding: "12px 18px",
+            borderRadius: 16,
+            fontSize: 15,
+            fontFamily: font,
+            maxWidth: "88vw",
+            textAlign: "center",
+          }}
+        >
+          {toast}
+        </div>
+      )}
+    </>
+  );
 
   /* ---------- вход / регистрация ---------- */
   if (!user) {
@@ -980,6 +2186,7 @@ export default function App() {
           fontFamily: font,
         }}
       >
+        {sheetNode}
         <style>{`
           .em-in::placeholder { color: #7d8197; opacity: 1; }
           .em-in:focus { border-bottom-color: #4d9bff !important; }
@@ -1197,14 +2404,14 @@ export default function App() {
                   <input
                     className="em-in"
                     style={underline}
-                    placeholder="Имя и фамилия"
+                    placeholder={tx("Имя и фамилия")}
                     value={form.fullName}
                     onChange={setF("fullName")}
                   />
                   <input
                     className="em-in"
                     style={{ ...underline, marginTop: 8 }}
-                    placeholder="Класс (необязательно)"
+                    placeholder={tx("Класс (необязательно)")}
                     value={form.className}
                     onChange={setF("className")}
                   />
@@ -1213,7 +2420,7 @@ export default function App() {
               <input
                 className="em-in"
                 style={{ ...underline, marginTop: reg ? 8 : 0 }}
-                placeholder="Логин"
+                placeholder={tx("Логин")}
                 autoCapitalize="none"
                 autoComplete="username"
                 value={form.login}
@@ -1223,7 +2430,7 @@ export default function App() {
                 className="em-in"
                 style={{ ...underline, marginTop: 8 }}
                 type="password"
-                placeholder="Пароль"
+                placeholder={tx("Пароль")}
                 autoComplete={reg ? "new-password" : "current-password"}
                 value={form.pass}
                 onChange={setF("pass")}
@@ -1258,7 +2465,7 @@ export default function App() {
                   fontFamily: font,
                 }}
               >
-                {reg ? "Зарегистрироваться" : "Войти"}
+                {reg ? tx("Зарегистрироваться") : tx("Войти")}
               </button>
             </form>
 
@@ -1267,7 +2474,9 @@ export default function App() {
                 <div
                   onClick={() =>
                     alert(
-                      "Данные хранятся на этом устройстве. Если забыли пароль, создайте новый аккаунт.",
+                      tx(
+                        "Данные хранятся на этом устройстве. Если забыли пароль, создайте новый аккаунт.",
+                      ),
                     )
                   }
                   style={{
@@ -1278,12 +2487,12 @@ export default function App() {
                     cursor: "pointer",
                   }}
                 >
-                  Забыли логин или пароль?
+                  {tx("Забыли логин или пароль?")}
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => alert("Вход по QR-коду пока недоступен")}
+                  onClick={() => setSheet("qrlogin")}
                   style={{
                     marginTop: 40,
                     width: "100%",
@@ -1301,7 +2510,8 @@ export default function App() {
                     fontFamily: font,
                   }}
                 >
-                  <QrCode size={26} strokeWidth={1.8} /> Войти по QR-коду
+                  <QrCode size={26} strokeWidth={1.8} />{" "}
+                  {tx("Войти по QR-коду")}
                 </button>
               </>
             )}
@@ -1319,7 +2529,9 @@ export default function App() {
                 cursor: "pointer",
               }}
             >
-              {reg ? "Уже есть аккаунт? Войти" : "Нет аккаунта? Регистрация"}
+              {reg
+                ? tx("Уже есть аккаунт? Войти")
+                : tx("Нет аккаунта? Регистрация")}
             </div>
           </div>
         </div>
@@ -1391,7 +2603,7 @@ export default function App() {
         {initial}
       </div>
     );
-  const light = !!settings.light;
+  const light = lightMode;
 
   // помощники для скелетона
   const skel = (w, h, r = 8, extra) => ({
@@ -1600,7 +2812,7 @@ export default function App() {
         </div>
       </div>
       <div style={{ fontSize: 17, fontWeight: 700, marginTop: 16 }}>
-        Нет уроков
+        {tx("Нет уроков")}
       </div>
       <div
         style={{
@@ -1610,8 +2822,8 @@ export default function App() {
           lineHeight: 1.35,
         }}
       >
-        {info && info.holiday ? `${info.title}. ` : ""}
-        Отличный день, чтобы отдохнуть!
+        {info && info.holiday ? `${tx(info.title)}. ` : ""}
+        {tx("Отличный день, чтобы отдохнуть!")}
       </div>
     </div>
   );
@@ -1646,7 +2858,7 @@ export default function App() {
         >
           <div>
             <div style={{ fontSize: 14.5, fontWeight: 800, lineHeight: 1.2 }}>
-              {item.subject}
+              {tx(item.subject)}
             </div>
             <div
               style={{
@@ -1676,7 +2888,7 @@ export default function App() {
             }}
           >
             <span style={{ fontSize: 12.5, color: "#dbe3f2" }}>
-              Есть домашнее задание
+              {tx("Есть домашнее задание")}
             </span>
             <button
               onClick={() => toggleL(d, item)}
@@ -1743,7 +2955,9 @@ export default function App() {
         <div style={{ position: "relative", padding: "0 11px" }}>
           <div style={{ fontSize: 17, fontWeight: 800 }}>
             {fmtDate(d)}{" "}
-            {isToday && !empty && <span style={{ color: BLUE }}>Сегодня</span>}
+            {isToday && !empty && (
+              <span style={{ color: BLUE }}>{tx("Сегодня")}</span>
+            )}
           </div>
           {!empty && (
             <>
@@ -1777,7 +2991,7 @@ export default function App() {
                       fontWeight: 400,
                     }}
                   >
-                    ДЗ на {isToday ? "сегодня" : "день"}
+                    {tx("ДЗ на")} {isToday ? tx("сегодня") : tx("день")}
                   </span>
                 </span>
                 <Share
@@ -1789,7 +3003,7 @@ export default function App() {
                       lessons
                         .map(
                           (x) =>
-                            `${x.subject} (${x.time}): ${x.homework || "-"}`,
+                            `${tx(x.subject)} (${x.time}): ${tx(x.homework) || "-"}`,
                         )
                         .join("\n"),
                     )
@@ -1884,7 +3098,7 @@ export default function App() {
   const HomeTab = (
     <>
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        {st < 1 && (
+        {st < 1 && settings.showRating !== false && (
           <div
             style={{
               flex: 1,
@@ -1904,7 +3118,8 @@ export default function App() {
             minWidth: 0,
             cursor: "pointer",
             borderRadius: 18,
-            display: st >= 1 ? "block" : "none",
+            display:
+              st >= 1 && settings.showRating !== false ? "block" : "none",
             animation: "stIn .3s ease both",
           }}
         >
@@ -1916,7 +3131,7 @@ export default function App() {
             }}
           >
             <span style={{ fontSize: 13.5, fontWeight: 700 }}>
-              Рейтинг в классе
+              {tx("Рейтинг в классе")}
             </span>
             <ChevronRight size={15} color="#fff" />
           </div>
@@ -1925,9 +3140,9 @@ export default function App() {
 
         <div
           style={{
-            width: 74,
+            width: settings.showRating === false ? "100%" : 74,
             display: "flex",
-            flexDirection: "column",
+            flexDirection: settings.showRating === false ? "row" : "column",
             gap: 6,
             flexShrink: 0,
           }}
@@ -1943,6 +3158,7 @@ export default function App() {
               border: "1px solid rgba(160,175,255,0.45)",
               borderRadius: 18,
               padding: "13px 9px 12px",
+              flex: settings.showRating === false ? 1 : "none",
               cursor: "pointer",
             }}
           >
@@ -1968,7 +3184,7 @@ export default function App() {
                 whiteSpace: "nowrap",
               }}
             >
-              События
+              {tx("События")}
             </div>
           </div>
           <div
@@ -2002,7 +3218,7 @@ export default function App() {
               }}
             >
               {avatarImg(14)}
-              <span style={{ whiteSpace: "nowrap" }}>В школе</span>
+              <span style={{ whiteSpace: "nowrap" }}>{tx("В школе")}</span>
             </div>
             <svg
               viewBox="0 0 100 90"
@@ -2046,7 +3262,7 @@ export default function App() {
         }}
       >
         <h3 style={{ fontSize: 15, fontWeight: 800, margin: 0 }}>
-          Последние оценки
+          {tx("Последние оценки")}
         </h3>
         <button
           onClick={() => setTab("grades")}
@@ -2058,7 +3274,7 @@ export default function App() {
             cursor: "pointer",
           }}
         >
-          Все
+          {tx("Все")}
         </button>
       </div>
       {st < 2 && (
@@ -2157,7 +3373,7 @@ export default function App() {
                 wordBreak: "break-word",
               }}
             >
-              {g.subject}
+              {tx(g.subject)}
             </div>
             <div
               style={{
@@ -2168,7 +3384,7 @@ export default function App() {
                 lineHeight: 1.2,
               }}
             >
-              {g.date}
+              {tx(g.date)}
             </div>
           </div>
         ))}
@@ -2241,7 +3457,7 @@ export default function App() {
               transform: "rotate(-12deg)",
             }}
           >
-            дней
+            {tx("дней")}
           </div>
           <div
             style={{
@@ -2257,17 +3473,17 @@ export default function App() {
               transform: "rotate(10deg)",
             }}
           >
-            бесплатно
+            {tx("бесплатно")}
           </div>
         </div>
         <div style={{ flex: 1, paddingRight: 10 }}>
           <div style={{ fontSize: 15, fontWeight: 800, lineHeight: 1.3 }}>
-            Вам подарок 🎁
+            {tx("Вам подарок 🎁")}
             <br />
-            PRO-подписка на 7 дней!
+            {tx("PRO-подписка на 7 дней!")}
           </div>
           <button
-            onClick={() => alert("PRO-подписка на 7 дней активирована 🎉")}
+            onClick={activatePro}
             style={{
               marginTop: 10,
               background: "#5fb800",
@@ -2281,7 +3497,7 @@ export default function App() {
               cursor: "pointer",
             }}
           >
-            Получить подарок
+            {tx("Получить подарок")}
           </button>
         </div>
       </div>
@@ -2335,7 +3551,9 @@ export default function App() {
                 padding: "0 18px 19px",
               }}
             >
-              <span style={{ fontSize: 18, fontWeight: 800 }}>Расписание</span>
+              <span style={{ fontSize: 18, fontWeight: 800 }}>
+                {tx("Расписание")}
+              </span>
               <div style={{ display: "flex", gap: 22, paddingRight: 8 }}>
                 <ChevronLeft
                   size={22}
@@ -2468,7 +3686,7 @@ export default function App() {
             >
               {c.name[0]}
             </div>
-            <div style={{ fontSize: 15, fontWeight: 700 }}>{c.name}</div>
+            <div style={{ fontSize: 15, fontWeight: 700 }}>{tx(c.name)}</div>
           </div>
           <div
             style={{
@@ -2496,10 +3714,10 @@ export default function App() {
                   <div
                     style={{ fontSize: 10, color: "#b4bde6", marginBottom: 2 }}
                   >
-                    {m.who}
+                    {tx(m.who)}
                   </div>
                 )}
-                <div style={{ fontSize: 13.5 }}>{m.text}</div>
+                <div style={{ fontSize: 13.5 }}>{tx(m.text)}</div>
                 <div
                   style={{
                     fontSize: 9,
@@ -2531,7 +3749,7 @@ export default function App() {
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-              placeholder="Сообщение..."
+              placeholder={tx("Сообщение...")}
               style={{
                 flex: 1,
                 minWidth: 0,
@@ -2614,8 +3832,8 @@ export default function App() {
             border: "1px solid rgba(255,255,255,0.06)",
           }}
         >
-          {segBtn("events", "События")}
-          {segBtn("chats", "Чаты")}
+          {segBtn("events", tx("События"))}
+          {segBtn("chats", tx("Чаты"))}
         </div>
         <div style={panel}>
           {chatSeg === "events" ? (
@@ -2631,7 +3849,7 @@ export default function App() {
             >
               {Yoga}
               <div style={{ fontSize: 15, fontWeight: 800, marginTop: 22 }}>
-                Пока нет публикаций
+                {tx("Пока нет публикаций")}
               </div>
               <div
                 style={{
@@ -2641,7 +3859,7 @@ export default function App() {
                   lineHeight: 1.3,
                 }}
               >
-                Скоро здесь появятся интересные новости и объявления
+                {tx("Скоро здесь появятся интересные новости и объявления")}
               </div>
             </div>
           ) : (
@@ -2679,7 +3897,7 @@ export default function App() {
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                      {c.name}
+                      {tx(c.name)}
                     </div>
                     <div
                       style={{
@@ -2690,7 +3908,7 @@ export default function App() {
                         textOverflow: "ellipsis",
                       }}
                     >
-                      {c.sub}
+                      {tx(c.sub)}
                     </div>
                   </div>
                   {c.unread > 0 && (
@@ -2751,7 +3969,9 @@ export default function App() {
         <div style={{ position: "relative", padding: "0 11px" }}>
           <div style={{ fontSize: 17, fontWeight: 800 }}>
             {fmtDate(d)}{" "}
-            {isToday && !empty && <span style={{ color: BLUE }}>Сегодня</span>}
+            {isToday && !empty && (
+              <span style={{ color: BLUE }}>{tx("Сегодня")}</span>
+            )}
           </div>
           {!empty && (
             <>
@@ -2785,7 +4005,7 @@ export default function App() {
                       fontWeight: 400,
                     }}
                   >
-                    ДЗ на {isToday ? "сегодня" : "день"}
+                    {tx("ДЗ на")} {isToday ? tx("сегодня") : tx("день")}
                   </span>
                 </span>
                 <Share size={16} color="#c3c6cf" />
@@ -2849,7 +4069,7 @@ export default function App() {
                         lineHeight: 1.2,
                       }}
                     >
-                      {l.subject}
+                      {tx(l.subject)}
                     </div>
                     <div
                       style={{
@@ -2893,7 +4113,7 @@ export default function App() {
                         textDecoration: dn ? "line-through" : "none",
                       }}
                     >
-                      {open ? l.homework : "Есть домашнее задание"}
+                      {open ? tx(l.homework) : tx("Есть домашнее задание")}
                     </span>
                     <button
                       onClick={() => toggleL(d, l)}
@@ -3068,7 +4288,7 @@ export default function App() {
             cursor: "pointer",
           }}
         >
-          {quarter} четверть <ChevronDown size={18} color="#b4bde6" />
+          {quarter} {tx("четверть")} <ChevronDown size={18} color="#b4bde6" />
         </div>
         <div
           onClick={() => setFinals(!finals)}
@@ -3081,7 +4301,7 @@ export default function App() {
             transition: "background .25s",
           }}
         >
-          Итоговые
+          {tx("Итоговые")}
         </div>
       </div>
 
@@ -3096,15 +4316,15 @@ export default function App() {
       >
         <div
           style={{
-            display: "flex",
+            display: settings.showRating === false ? "none" : "flex",
             gap: 10,
             margin: "0 0 18px",
             paddingTop: 0,
           }}
         >
           {[
-            { t: "Рейтинг в классе", n: 1, silver: false },
-            { t: "Рейтинг в параллели", n: 3, silver: true },
+            { t: tx("Рейтинг в классе"), n: 1, silver: false },
+            { t: tx("Рейтинг в параллели"), n: 3, silver: true },
           ].map((b) => (
             <div
               key={b.t}
@@ -3176,7 +4396,7 @@ export default function App() {
                             marginBottom: 5,
                           }}
                         >
-                          Формативные баллы
+                          {tx("Формативные баллы")}
                         </div>
                         <div style={{ display: "flex", gap: 6 }}>
                           {sj.formative.slice(0, 4).map((g, i) => (
@@ -3196,7 +4416,7 @@ export default function App() {
                               marginBottom: 5,
                             }}
                           >
-                            Средний
+                            {tx("Средний")}
                           </div>
                           {gTile(isNaN(fAvg) ? "—" : fAvg.toFixed(1), {
                             w: 44,
@@ -3221,9 +4441,9 @@ export default function App() {
                         color: "rgba(255,255,255,0.85)",
                       }}
                     >
-                      Суммативные баллы ещё
+                      {tx("Суммативные баллы ещё")}
                       <br />
-                      не выставлены
+                      {tx("не выставлены")}
                     </div>
                   ) : (
                     <>
@@ -3234,7 +4454,7 @@ export default function App() {
                           marginBottom: 5,
                         }}
                       >
-                        Суммативные баллы
+                        {tx("Суммативные баллы")}
                       </div>
                       <div style={{ display: "flex", gap: 8 }}>
                         {sj.summative.map((g, i) => (
@@ -3286,14 +4506,17 @@ export default function App() {
                         marginTop: 2,
                       }}
                     >
-                      {finals ? "Итоговый балл" : "Общий балл"}
+                      {finals ? tx("Итоговый балл") : tx("Общий балл")}
                     </div>
                   </div>
-                  <div style={{ fontSize: 12, lineHeight: 1.25 }}>
-                    рейтинг
-                    <br />в классе
-                  </div>
-                  <Diamond n={1} size={28} />
+                  {settings.showRating !== false && (
+                    <div style={{ fontSize: 12, lineHeight: 1.25 }}>
+                      {tx("рейтинг")}
+                      <br />
+                      {tx("в классе")}
+                    </div>
+                  )}
+                  {settings.showRating !== false && <Diamond n={1} size={28} />}
                 </div>
               </div>
             );
@@ -3302,7 +4525,7 @@ export default function App() {
             <div
               style={{ textAlign: "center", color: "var(--mut2)", padding: 30 }}
             >
-              Оценок пока нет
+              {tx("Оценок пока нет")}
             </div>
           )}
         </div>
@@ -3313,12 +4536,14 @@ export default function App() {
   /* ---------- РЕЙТИНГ ---------- */
   const RatingTab = (
     <div style={{ paddingBottom: 130 }}>
-      <Sub title="Рейтинг в классе" />
+      <Sub title={tx("Рейтинг в классе")} />
       <div style={{ ...glass, textAlign: "center", marginBottom: 16 }}>
         <div style={{ fontSize: 56, animation: "pop .6s ease both" }}>🏆</div>
-        <div style={{ fontSize: 22, fontWeight: 800 }}>Ты на 1 месте!</div>
+        <div style={{ fontSize: 22, fontWeight: 800 }}>
+          {tx("Ты на 1 месте!")}
+        </div>
         <div style={{ fontSize: 13, color: "#b4bde6", marginTop: 4 }}>
-          Так держать, {profile.name}
+          {tx("Так держать,")} {profile.name}
         </div>
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -3419,15 +4644,15 @@ export default function App() {
       style={{
         display: "flex",
         alignItems: "center",
-        padding: "0 16px",
+        paddingLeft: 16,
         cursor: onClick ? "pointer" : "default",
         color: color || "var(--fg)",
-        minHeight: 62,
+        minHeight: 50,
       }}
     >
       <div
         style={{
-          width: 34,
+          width: 28,
           display: "flex",
           justifyContent: "center",
           flexShrink: 0,
@@ -3440,17 +4665,18 @@ export default function App() {
           flex: 1,
           display: "flex",
           alignItems: "center",
-          minHeight: 62,
-          marginLeft: 14,
+          minHeight: 50,
+          marginLeft: 12,
+          paddingRight: 14,
           borderBottom: last ? "none" : "1px solid rgba(255,255,255,0.1)",
-          fontSize: 20,
+          fontSize: 16.5,
         }}
       >
         <span style={{ flex: 1 }}>{label}</span>
         {right && (
           <span style={{ color: "var(--mut)", marginRight: 6 }}>{right}</span>
         )}
-        <ChevronRight size={22} color={color || "#b9bdc9"} />
+        <ChevronRight size={20} color={color || "#b9bdc9"} />
       </div>
     </div>
   );
@@ -3458,150 +4684,169 @@ export default function App() {
   const menuCard = {
     background: "var(--s3)",
     color: "var(--fg)",
-    borderRadius: 24,
+    borderRadius: 22,
     overflow: "hidden",
   };
-  const ic = (C, c = "#9fb0d6") => <C size={28} strokeWidth={1.5} color={c} />;
+  const ic = (C, c = "#9fb0d6") => <C size={24} strokeWidth={1.6} color={c} />;
 
   const ProfileTab = (
     <div style={{ margin: "0 -16px", paddingBottom: 130 }}>
       <div
         style={{
-          background: "linear-gradient(180deg,#0f2a5c 0%,#2a4068 100%)",
-          padding: "70px 16px 34px",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
+          position: "relative",
+          overflow: "hidden",
+          background: "linear-gradient(180deg,#14306a 0%,#2a4068 100%)",
+          padding: "56px 16px 30px",
         }}
       >
+        <svg
+          viewBox="0 0 400 300"
+          preserveAspectRatio="none"
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            pointerEvents: "none",
+          }}
+        >
+          <path
+            d="M0 120 C80 60 160 150 260 100 S380 60 400 90 V300 H0 Z"
+            fill="rgba(255,255,255,0.04)"
+          />
+          <path
+            d="M0 200 C100 150 200 230 400 170 V300 H0 Z"
+            fill="rgba(255,255,255,0.05)"
+          />
+        </svg>
         <div
           style={{
             position: "relative",
             display: "flex",
+            flexDirection: "column",
             alignItems: "center",
           }}
         >
-          {avatarImg(130)}
-          <button
-            onClick={() => fileRef.current && fileRef.current.click()}
+          <div
             style={{
-              position: "absolute",
-              left: 160,
-              top: 38,
-              width: 56,
-              height: 56,
-              borderRadius: "50%",
-              background: "#1e2430",
-              border: "none",
-              cursor: "pointer",
+              position: "relative",
               display: "flex",
               alignItems: "center",
-              justifyContent: "center",
             }}
           >
-            <Plus size={30} color={BLUE} strokeWidth={2.5} />
+            {avatarImg(96)}
+            <button
+              onClick={() => fileRef.current && fileRef.current.click()}
+              aria-label={tx("Загрузить фото")}
+              style={{
+                position: "absolute",
+                left: 116,
+                top: 28,
+                width: 41,
+                height: 41,
+                borderRadius: "50%",
+                background: "#1e2430",
+                border: "none",
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Plus size={24} color={BLUE} strokeWidth={2.5} />
+            </button>
+          </div>
+          <div
+            style={{
+              fontSize: 26,
+              fontWeight: 800,
+              marginTop: 16,
+              textAlign: "center",
+            }}
+          >
+            {profile.fullName}
+          </div>
+          <div
+            style={{
+              fontSize: 17,
+              color: "#b7bfd0",
+              fontWeight: 600,
+              marginTop: 8,
+            }}
+          >
+            {proActive
+              ? tx("ПРО до ") + fmtPro(settings.proUntil)
+              : tx("Базовая версия")}
+          </div>
+          <button
+            onClick={() => setSheet("pro")}
+            style={{
+              marginTop: 30,
+              width: "100%",
+              height: 42,
+              borderRadius: 22,
+              border: "none",
+              background: "linear-gradient(90deg,#1e6bff,#4d9bff)",
+              color: "#fff",
+              fontSize: 16.5,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            {proActive
+              ? tx("ПРО-подписка активна")
+              : tx("Получить доступ к ПРО-подписке")}
           </button>
         </div>
-        <div
-          style={{
-            fontSize: 32,
-            fontWeight: 800,
-            marginTop: 22,
-            textAlign: "center",
-          }}
-        >
-          {profile.fullName}
-        </div>
-        <div
-          style={{
-            fontSize: 22,
-            color: "#b7bfd0",
-            fontWeight: 600,
-            marginTop: 14,
-          }}
-        >
-          Базовая версия
-        </div>
-        <button
-          onClick={() => alert("PRO-подписка на 7 дней активирована 🎉")}
-          style={{
-            marginTop: 40,
-            width: "100%",
-            height: 56,
-            borderRadius: 22,
-            border: "none",
-            background: "linear-gradient(90deg,#1e6bff,#4d9bff)",
-            color: "#fff",
-            fontSize: 21,
-            fontWeight: 700,
-            cursor: "pointer",
-          }}
-        >
-          Получить доступ к ПРО-подписке
-        </button>
       </div>
 
       <div
         style={{
           background: "var(--s1)",
           color: "var(--fg)",
-          borderRadius: "34px 34px 0 0",
-          marginTop: -16,
-          padding: "32px 22px 20px",
+          borderRadius: "28px 28px 0 0",
+          marginTop: -18,
+          padding: "22px 16px 20px",
           display: "flex",
           flexDirection: "column",
-          gap: 28,
+          gap: 20,
+          position: "relative",
         }}
       >
         <div style={menuCard}>
           <MenuRow
             icon={ic(QrCode)}
-            label="QR-код для входа"
-            onClick={() => alert("QR-код для входа")}
+            label={tx("QR-код для входа")}
+            onClick={() => setSheet("qr")}
           />
           <MenuRow
             icon={ic(User)}
-            label="Связанные аккаунты"
-            onClick={() => alert("Связанные аккаунты")}
+            label={tx("Связанные аккаунты")}
+            onClick={() => setSheet("linked")}
           />
           <MenuRow
             icon={ic(Globe)}
-            label="Язык"
+            label={tx("Язык")}
             right={settings.lang}
-            onClick={() =>
-              setSettings({
-                ...settings,
-                lang: langs[(langs.indexOf(settings.lang) + 1) % langs.length],
-              })
-            }
+            onClick={() => setSheet("lang")}
           />
           <MenuRow
             icon={ic(Bell)}
-            label="Уведомления"
-            right={settings.notify ? "Вкл." : "Выкл."}
-            onClick={() =>
-              setSettings({ ...settings, notify: !settings.notify })
-            }
+            label={tx("Уведомления")}
+            onClick={() => setSheet("notify")}
           />
           <MenuRow
-            icon={ic(Settings, "#9db8ff")}
-            label="Редактор оценок и расписания"
-            color="#9db8ff"
-            onClick={() => setTab("editor")}
-          />
-          <MenuRow
-            icon={ic(light ? Sun : Moon)}
-            label="Тема оформления"
-            right={light ? "Светлая" : "Тёмная"}
-            onClick={() => setSettings({ ...settings, light: !settings.light })}
+            icon={ic(SunMoon)}
+            label={tx("Настройки и темная тема")}
+            onClick={() => setSheet("settings")}
             last
           />
         </div>
 
         <div style={menuCard}>
           <MenuRow
-            icon={ic(HelpCircle)}
-            label="Поддержка"
+            icon={ic(MessageCircleQuestion)}
+            label={tx("Поддержка")}
             onClick={() => {
               setChatSeg("chats");
               openThread("support");
@@ -3609,9 +4854,11 @@ export default function App() {
             }}
           />
           <MenuRow
-            icon={ic(ShieldCheck)}
-            label="Политика конфиденциальности"
-            onClick={() => alert("Политика конфиденциальности")}
+            icon={ic(FileLock)}
+            label={tx("Политика конфиденциальности")}
+            onClick={() =>
+              window.open(PRIVACY_URL, "_blank", "noopener,noreferrer")
+            }
             last
           />
         </div>
@@ -3619,16 +4866,16 @@ export default function App() {
         <div style={menuCard}>
           <MenuRow
             icon={ic(Star)}
-            label="Восстановить подписку"
-            onClick={() => alert("Подписка не найдена")}
+            label={tx("Восстановить подписку")}
+            onClick={() => setSheet("restore")}
             last
           />
         </div>
 
         <div style={menuCard}>
           <MenuRow
-            icon={ic(LogOut, "#ef3b3b")}
-            label="Выход из аккаунта"
+            icon={ic(DoorOpen, "#ef3b3b")}
+            label={tx("Выход из аккаунта")}
             color="#ef3b3b"
             onClick={logout}
             last
@@ -3754,7 +5001,7 @@ export default function App() {
         value={value}
         onChange={(e) => {
           if (e.target.value === "__custom") {
-            const v = window.prompt("Название предмета");
+            const v = window.prompt(tx("Название предмета"));
             if (v && v.trim()) onChange(v.trim());
           } else onChange(e.target.value);
         }}
@@ -3768,10 +5015,10 @@ export default function App() {
       >
         {list.map((n) => (
           <option key={n} value={n}>
-            {n}
+            {tx(n)}
           </option>
         ))}
-        <option value="__custom">✏️ Свой предмет…</option>
+        <option value="__custom">{tx("✏️ Свой предмет…")}</option>
       </select>
     );
   };
@@ -3787,7 +5034,11 @@ export default function App() {
     setSchedule(n);
   };
   const resetAll = () => {
-    if (!window.confirm("Сбросить оценки, расписание и отметки ДЗ к исходным?"))
+    if (
+      !window.confirm(
+        tx("Сбросить оценки, расписание и отметки ДЗ к исходным?"),
+      )
+    )
       return;
     setGrades(DEFAULT_GRADES);
     setWeek(DEFAULT_WEEK);
@@ -3797,7 +5048,7 @@ export default function App() {
 
   const EditorTab = (
     <div>
-      <Sub title="Редактор" back="profile" />
+      <Sub title={tx("Редактор")} back="profile" />
       <div
         style={{
           background: "var(--s0)",
@@ -3816,7 +5067,7 @@ export default function App() {
         <div style={card}>
           <SecTitle
             icon={<UserCircle size={20} color="#fff" />}
-            title="Профиль"
+            title={tx("Профиль")}
           />
           <div
             style={{
@@ -3832,7 +5083,7 @@ export default function App() {
                 style={smallBtn}
                 onClick={() => fileRef.current && fileRef.current.click()}
               >
-                <Plus size={16} /> Загрузить фото
+                <Plus size={16} /> {tx("Загрузить фото")}
               </button>
               <button
                 onClick={() => setProfile({ ...profile, avatar: "" })}
@@ -3847,13 +5098,13 @@ export default function App() {
                   cursor: "pointer",
                 }}
               >
-                Убрать фото
+                {tx("Убрать фото")}
               </button>
             </div>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <label>
-              <span style={fieldLabel}>Имя (в шапке)</span>
+              <span style={fieldLabel}>{tx("Имя (в шапке)")}</span>
               <input
                 style={inputS}
                 value={profile.name}
@@ -3863,7 +5114,7 @@ export default function App() {
               />
             </label>
             <label>
-              <span style={fieldLabel}>Имя и фамилия (в профиле)</span>
+              <span style={fieldLabel}>{tx("Имя и фамилия (в профиле)")}</span>
               <input
                 style={inputS}
                 value={profile.fullName}
@@ -3873,7 +5124,7 @@ export default function App() {
               />
             </label>
             <label>
-              <span style={fieldLabel}>Класс</span>
+              <span style={fieldLabel}>{tx("Класс")}</span>
               <input
                 style={inputS}
                 value={profile.className}
@@ -3883,7 +5134,7 @@ export default function App() {
               />
             </label>
             <label>
-              <span style={fieldLabel}>Или ссылка на фото</span>
+              <span style={fieldLabel}>{tx("Или ссылка на фото")}</span>
               <input
                 style={inputS}
                 placeholder="https://..."
@@ -3904,7 +5155,7 @@ export default function App() {
         <div style={card}>
           <SecTitle
             icon={<BarChart3 size={20} color="#fff" />}
-            title="Оценки"
+            title={tx("Оценки")}
             right={
               <button
                 style={smallBtn}
@@ -3922,7 +5173,7 @@ export default function App() {
                   ])
                 }
               >
-                <Plus size={16} /> Оценка
+                <Plus size={16} /> {tx("Оценка")}
               </button>
             }
           />
@@ -3943,7 +5194,7 @@ export default function App() {
                 <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                   <input
                     value={g.score}
-                    placeholder="Балл"
+                    placeholder={tx("Балл")}
                     onChange={(e) => updGrade(idx, "score", e.target.value)}
                     style={{
                       width: 58,
@@ -3991,7 +5242,7 @@ export default function App() {
                         cursor: "pointer",
                       }}
                     >
-                      {k === "Текущая" ? "Формативная" : "Суммативная"}
+                      {k === "Текущая" ? tx("Формативная") : tx("Суммативная")}
                     </button>
                   ))}
                 </div>
@@ -4004,11 +5255,11 @@ export default function App() {
                       fontSize: 14,
                     }}
                     value={g.date}
-                    placeholder="Дата, например ОТВ, ЗА 13 ОКТ."
+                    placeholder={tx("Дата, например ОТВ, ЗА 13 ОКТ.")}
                     onChange={(e) => updGrade(idx, "date", e.target.value)}
                   />
                   <span style={{ fontSize: 13, color: "var(--mut2)" }}>
-                    Новая
+                    {tx("Новая")}
                   </span>
                   <Toggle
                     on={!!g.dot}
@@ -4025,7 +5276,7 @@ export default function App() {
                   padding: 12,
                 }}
               >
-                Оценок нет
+                {tx("Оценок нет")}
               </div>
             )}
           </div>
@@ -4035,7 +5286,7 @@ export default function App() {
         <div style={card}>
           <SecTitle
             icon={<Calendar size={20} color="#fff" />}
-            title="Расписание"
+            title={tx("Расписание")}
             right={
               <button
                 style={smallBtn}
@@ -4052,7 +5303,7 @@ export default function App() {
                   ])
                 }
               >
-                <Plus size={16} /> Урок
+                <Plus size={16} /> {tx("Урок")}
               </button>
             }
           />
@@ -4074,7 +5325,7 @@ export default function App() {
                   transition: "background .2s",
                 }}
               >
-                {c.l}
+                {tx(c.l)}
               </button>
             ))}
           </div>
@@ -4086,8 +5337,10 @@ export default function App() {
               lineHeight: 1.4,
             }}
           >
-            Редактируется день: {dayHint}. Расписание повторяется каждую неделю,
-            воскресенье и праздники — отдых.
+            {tx("Редактируется день:")} {dayHint}
+            {tx(
+              ". Расписание повторяется каждую неделю, воскресенье и праздники — отдых.",
+            )}
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {schedule.map((it, idx) => (
@@ -4143,13 +5396,13 @@ export default function App() {
                 <input
                   style={{ ...inputS, padding: "10px 12px", fontSize: 14 }}
                   value={it.time}
-                  placeholder="Время, например 8:00-8:45"
+                  placeholder={tx("Время, например 8:00-8:45")}
                   onChange={(e) => updSch(idx, "time", e.target.value)}
                 />
                 <input
                   style={{ ...inputS, padding: "10px 12px", fontSize: 14 }}
                   value={it.homework || ""}
-                  placeholder="Домашнее задание"
+                  placeholder={tx("Домашнее задание")}
                   onChange={(e) => updSch(idx, "homework", e.target.value)}
                 />
               </div>
@@ -4162,7 +5415,7 @@ export default function App() {
                   padding: 12,
                 }}
               >
-                В этот день уроков нет
+                {tx("В этот день уроков нет")}
               </div>
             )}
           </div>
@@ -4172,12 +5425,12 @@ export default function App() {
         <div style={card}>
           <SecTitle
             icon={<Settings size={20} color="#fff" />}
-            title="Настройки"
+            title={tx("Настройки")}
           />
           {[
-            { l: "Уведомления", k: "notify" },
-            { l: "Напоминать о ДЗ", k: "hwRemind" },
-            { l: "Светлая тема", k: "light" },
+            { l: tx("Уведомления"), k: "notify" },
+            { l: tx("Напоминать о ДЗ"), k: "hwRemind" },
+            { l: tx("Светлая тема"), k: "light" },
           ].map((s) => (
             <div
               key={s.k}
@@ -4191,9 +5444,15 @@ export default function App() {
             >
               <span style={{ flex: 1 }}>{s.l}</span>
               <Toggle
-                on={settings[s.k]}
+                on={s.k === "light" ? lightMode : settings[s.k]}
                 onClick={() =>
-                  setSettings({ ...settings, [s.k]: !settings[s.k] })
+                  s.k === "light"
+                    ? setSettings({
+                        ...settings,
+                        theme: lightMode ? "dark" : "light",
+                        light: !lightMode,
+                      })
+                    : setSettings({ ...settings, [s.k]: !settings[s.k] })
                 }
               />
             </div>
@@ -4206,7 +5465,7 @@ export default function App() {
               fontSize: 17,
             }}
           >
-            <span style={{ flex: 1 }}>Язык</span>
+            <span style={{ flex: 1 }}>{tx("Язык")}</span>
             <div style={{ display: "flex", gap: 6 }}>
               {langs.map((l) => (
                 <button
@@ -4246,7 +5505,7 @@ export default function App() {
               cursor: "pointer",
             }}
           >
-            Сбросить отметки ДЗ
+            {tx("Сбросить отметки ДЗ")}
           </button>
           <button
             onClick={resetAll}
@@ -4262,7 +5521,7 @@ export default function App() {
               cursor: "pointer",
             }}
           >
-            Сбросить всё
+            {tx("Сбросить всё")}
           </button>
         </div>
       </div>
@@ -4274,11 +5533,11 @@ export default function App() {
     { id: "home", icon: Home, dot: st >= 2 ? "#ef4444" : null },
     {
       id: "chat",
-      icon: MessageCircle,
+      icon: MessagesSquare,
       dot: st >= 2 && chats.some((c) => c.unread) ? "#ef4444" : null,
     },
     { id: "diary", icon: BookOpen },
-    { id: "grades", icon: BarChart3, dot: st >= 2 ? "#ef4444" : null },
+    { id: "grades", icon: ChartNoAxesColumn, dot: st >= 2 ? "#ef4444" : null },
     { id: "profile", icon: UserCircle },
   ];
   const darkNav = tab === "chat" || tab === "grades" || tab === "profile";
@@ -4325,6 +5584,7 @@ export default function App() {
         ...THEMES[light ? "light" : "dark"],
       }}
     >
+      {sheetNode}
       <input
         ref={fileRef}
         type="file"
@@ -4431,7 +5691,7 @@ export default function App() {
                 cursor: "pointer",
               }}
             >
-              <PlusCircle size={21} strokeWidth={1.7} /> Ребенок
+              <PlusCircle size={21} strokeWidth={1.7} /> {tx("Ребенок")}
             </div>
           </div>
         )}
@@ -4458,18 +5718,18 @@ export default function App() {
               gap: 8,
             }}
           >
-            <Save size={17} /> Сохранить изменения
+            <Save size={17} /> {tx("Сохранить изменения")}
           </button>
         )}
         {tab === "grades" && (
           <button
-            onClick={() => alert(`Средний балл: ${avg}`)}
+            onClick={() => alert(`${tx("Средний балл")}: ${avg}`)}
             style={{
               ...floatBtn,
               background: "linear-gradient(90deg,#1e6bff,#4d9bff)",
             }}
           >
-            Узнать оценки
+            {tx("Узнать оценки")}
           </button>
         )}
         {tab === "diary" && (
@@ -4515,7 +5775,7 @@ export default function App() {
                 >
                   <ChevronDown size={15} />
                 </span>
-                К сегодняшнему дню
+                {tx("К сегодняшнему дню")}
               </button>
             )}
             <button
@@ -4525,7 +5785,7 @@ export default function App() {
                 background: "#6f9bff",
               }}
             >
-              Узнать ДЗ и оценки
+              {tx("Узнать ДЗ и оценки")}
             </button>
           </>
         )}
@@ -4536,9 +5796,9 @@ export default function App() {
             bottom: 19,
             left: "50%",
             transform: "translateX(-50%)",
-            width: "calc(100% - 38px)",
-            maxWidth: 382,
-            height: 54,
+            width: "calc(100% - 28px)",
+            maxWidth: 402,
+            height: 58,
             background: darkNav ? "var(--nav)" : "rgba(24,30,110,0.92)",
             backdropFilter: "blur(10px)",
             border: darkNav ? "1.5px solid var(--line)" : "1.5px solid #2f4bd8",
@@ -4577,9 +5837,9 @@ export default function App() {
                     position: "absolute",
                     left: "50%",
                     top: 0,
-                    width: 76,
-                    height: 48,
-                    marginLeft: -38,
+                    width: 82,
+                    height: 50,
+                    marginLeft: -41,
                     borderRadius: 24,
                     background: darkNav
                       ? "var(--navact)"
