@@ -1750,6 +1750,30 @@ export default function App() {
                   </div>
                 </div>
               </div>
+              <div
+                onClick={() => {
+                  setSheet(null);
+                  setTab("editor");
+                }}
+                style={{
+                  ...pageCard,
+                  marginTop: 18,
+                  minHeight: 62,
+                  padding: "0 14px",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  color: "#9db8ff",
+                  fontSize: 18,
+                  cursor: "pointer",
+                }}
+              >
+                <Settings size={22} strokeWidth={1.6} />
+                <span style={{ flex: 1 }}>
+                  {tx("Редактор оценок и расписания")}
+                </span>
+                <ChevronRight size={20} />
+              </div>
             </div>
           )}
 
